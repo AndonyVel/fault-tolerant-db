@@ -1,0 +1,32 @@
+# Compiled binaries
+/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test and profiling output
+*.test
+*.out
+coverage.*
+*.prof
+
+# Local data written by running nodes (WAL files, snapshots, logs)
+/data/
+*.wal
+*.snap
+*.log
+
+# Environment and secrets
+.env
+.env.*
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,2 @@
+# Store text files with LF line endings so gofmt checks behave the same on Windows and Linux CI.
+* text=auto eol=lf
