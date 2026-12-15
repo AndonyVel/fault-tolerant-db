@@ -5,7 +5,9 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"log"
 	"net"
+	"time"
 
 	"github.com/AndonyVel/fault-tolerant-db/internal/store"
 )
@@ -20,17 +22,35 @@ func New(s *store.Store) *Server {
 	return &Server{store: s}
 }
 
+// Bounds for the pause after a failed Accept. The pause doubles after each
+// consecutive failure so an overloaded server does not spin on errors.
+const (
+	minAcceptBackoff = 5 * time.Millisecond
+	maxAcceptBackoff = time.Second
+)
+
 // Serve accepts connections on ln and handles each one in its own goroutine.
-// It returns nil once ln is closed.
-func (s *Server) Serve(ln net.Listener) error {
+// A failed Accept, such as running out of file descriptors, is logged and
+// retried after a pause, so clients already connected keep being served.
+// Serve returns once ln is closed.
+func (s *Server) Serve(ln net.Listener) {
+	var backoff time.Duration
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
-				return nil
+				return
 			}
-			return err
+			if backoff == 0 {
+				backoff = minAcceptBackoff
+			} else {
+				backoff = min(backoff*2, maxAcceptBackoff)
+			}
+			log.Printf("accept: %v; retrying in %v", err, backoff)
+			time.Sleep(backoff)
+			continue
 		}
+		backoff = 0
 		go s.handleConn(conn)
 	}
 }

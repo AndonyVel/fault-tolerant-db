@@ -20,7 +20,5 @@ func main() {
 	}
 	log.Printf("listening on %s", ln.Addr())
 
-	if err := server.New(store.New()).Serve(ln); err != nil {
-		log.Fatal(err)
-	}
+	server.New(store.New()).Serve(ln)
 }

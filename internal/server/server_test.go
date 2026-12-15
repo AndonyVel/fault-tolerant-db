@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -77,5 +78,34 @@ func TestClientsShareData(t *testing.T) {
 	alice.send("SET greeting hello")
 	if got := bob.send("GET greeting"); got != "VALUE hello" {
 		t.Errorf("bob read %q, want %q", got, "VALUE hello")
+	}
+}
+
+// failingListener makes the first few Accept calls fail before passing them
+// through to a real listener, like a server that has run out of file descriptors.
+type failingListener struct {
+	net.Listener
+	failures int
+}
+
+func (l *failingListener) Accept() (net.Conn, error) {
+	if l.failures > 0 {
+		l.failures--
+		return nil, errors.New("too many open files")
+	}
+	return l.Listener.Accept()
+}
+
+func TestServeSurvivesAcceptErrors(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go New(store.New()).Serve(&failingListener{Listener: ln, failures: 3})
+
+	c := dial(t, ln.Addr().String())
+	if got := c.send("SET k v"); got != "OK" {
+		t.Errorf("after accept errors, SET replied %q, want %q", got, "OK")
 	}
 }
