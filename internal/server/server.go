@@ -7,19 +7,33 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/AndonyVel/fault-tolerant-db/internal/store"
+	"github.com/AndonyVel/fault-tolerant-db/internal/wal"
 )
 
 // Server accepts TCP connections and serves GET, SET and DEL commands against a Store.
+// Every SET and DEL is saved to a write-ahead log before it is applied, and the
+// log is compacted into a snapshot every few thousand writes.
 type Server struct {
-	store *store.Store
-}
+	dir           string
+	store         *store.Store
+	wal           *wal.Log
+	snapshotEvery int
 
-// New returns a Server that reads and writes data in s.
-func New(s *store.Store) *Server {
-	return &Server{store: s}
+	// writeMu is held while a write is logged and applied, so writes reach the
+	// log and the store in the same order and replaying the log rebuilds exactly
+	// the data clients saw. It also guards the fields below.
+	writeMu       sync.Mutex
+	sinceSnapshot int  // writes logged since the last snapshot started
+	snapshotting  bool // a snapshot is being saved in the background
+	closed        bool
+
+	// background tracks the goroutine saving a snapshot, so Close can wait for it.
+	background sync.WaitGroup
 }
 
 // Bounds for the pause after a failed Accept. The pause doubles after each
@@ -75,20 +89,14 @@ func (s *Server) execute(line string) string {
 	}
 
 	switch cmd.name {
-	case "SET":
-		s.store.Set(cmd.key, cmd.value)
-		return "OK"
 	case "GET":
 		value, err := s.store.Get(cmd.key)
 		if errors.Is(err, store.ErrNotFound) {
 			return "NOT_FOUND"
 		}
 		return "VALUE " + value
-	case "DEL":
-		if err := s.store.Delete(cmd.key); errors.Is(err, store.ErrNotFound) {
-			return "NOT_FOUND"
-		}
-		return "OK"
+	case "SET", "DEL":
+		return s.write(cmd, strings.TrimSpace(line))
 	}
 	return "ERR unknown command"
 }

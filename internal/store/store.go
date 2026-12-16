@@ -3,6 +3,7 @@ package store
 
 import (
 	"errors"
+	"maps"
 	"sync"
 )
 
@@ -48,4 +49,19 @@ func (s *Store) Delete(key string) error {
 	}
 	delete(s.data, key)
 	return nil
+}
+
+// Copy returns a copy of every key and value, taken at a single moment.
+// Later changes to the store do not affect the copy.
+func (s *Store) Copy() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.data)
+}
+
+// Len returns the number of keys in the store.
+func (s *Store) Len() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.data)
 }

@@ -9,8 +9,18 @@ import (
 	"time"
 
 	"github.com/AndonyVel/fault-tolerant-db/internal/server"
-	"github.com/AndonyVel/fault-tolerant-db/internal/store"
 )
+
+// serve runs a real server on ln with its data in a temporary directory.
+func serve(t testing.TB, ln net.Listener) {
+	t.Helper()
+	srv, err := server.Open(t.TempDir(), server.DefaultSnapshotEvery)
+	if err != nil {
+		t.Fatalf("open server: %v", err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	go srv.Serve(ln)
+}
 
 // listen opens a listener on a free local port and closes it when the test ends.
 func listen(t testing.TB) net.Listener {
@@ -37,7 +47,7 @@ func dial(t testing.TB, addr string) *Client {
 
 func TestDoAgainstRealServer(t *testing.T) {
 	ln := listen(t)
-	go server.New(store.New()).Serve(ln)
+	serve(t, ln)
 	c := dial(t, ln.Addr().String())
 
 	steps := []struct{ send, want string }{
@@ -116,7 +126,7 @@ func TestDoGivesUpWhenServerIsGone(t *testing.T) {
 
 func TestDoRejectsMultipleLines(t *testing.T) {
 	ln := listen(t)
-	go server.New(store.New()).Serve(ln)
+	serve(t, ln)
 	c := dial(t, ln.Addr().String())
 
 	if _, err := c.Do("SET a 1\nDEL a"); err == nil {
