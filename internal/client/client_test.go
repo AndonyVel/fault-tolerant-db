@@ -13,7 +13,7 @@ import (
 )
 
 // listen opens a listener on a free local port and closes it when the test ends.
-func listen(t *testing.T) net.Listener {
+func listen(t testing.TB) net.Listener {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -24,7 +24,7 @@ func listen(t *testing.T) net.Listener {
 }
 
 // dial connects a Client to addr with short retry waits so tests run fast.
-func dial(t *testing.T, addr string) *Client {
+func dial(t testing.TB, addr string) *Client {
 	t.Helper()
 	c, err := Dial(addr)
 	if err != nil {
