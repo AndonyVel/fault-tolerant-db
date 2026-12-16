@@ -91,3 +91,20 @@ func TestConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestCopyIsIndependent(t *testing.T) {
+	s := New()
+	s.Set("a", "1")
+	s.Set("b", "2")
+
+	snapshot := s.Copy()
+	s.Set("a", "changed")
+	s.Delete("b")
+
+	if snapshot["a"] != "1" || snapshot["b"] != "2" || len(snapshot) != 2 {
+		t.Errorf("copy changed after the store did: %v", snapshot)
+	}
+	if got := s.Len(); got != 1 {
+		t.Errorf("Len = %d, want 1", got)
+	}
+}
