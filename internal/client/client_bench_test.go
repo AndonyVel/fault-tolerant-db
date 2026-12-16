@@ -6,9 +6,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/AndonyVel/fault-tolerant-db/internal/server"
-	"github.com/AndonyVel/fault-tolerant-db/internal/store"
 )
 
 // BenchmarkRoundTrip measures end-to-end requests over loopback TCP. Each client
@@ -24,7 +21,7 @@ func BenchmarkRoundTrip(b *testing.B) {
 
 func benchmarkRoundTrip(b *testing.B, clients int) {
 	ln := listen(b)
-	go server.New(store.New()).Serve(ln)
+	serve(b, ln)
 
 	conns := make([]*Client, clients)
 	for i := range conns {

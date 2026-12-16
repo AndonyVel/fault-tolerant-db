@@ -4,13 +4,29 @@ import (
 	"bufio"
 	"fmt"
 	"net"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/AndonyVel/fault-tolerant-db/internal/server"
 	"github.com/AndonyVel/fault-tolerant-db/internal/store"
+	"github.com/AndonyVel/fault-tolerant-db/internal/wal"
 )
+
+// serve runs a real server on ln with its write-ahead log in a temporary directory.
+func serve(t testing.TB, ln net.Listener) {
+	t.Helper()
+	st := store.New()
+	w, err := wal.Open(filepath.Join(t.TempDir(), "wal.log"), func(record string) error {
+		return server.ApplyRecord(st, record)
+	})
+	if err != nil {
+		t.Fatalf("open write-ahead log: %v", err)
+	}
+	t.Cleanup(func() { w.Close() })
+	go server.New(st, w).Serve(ln)
+}
 
 // listen opens a listener on a free local port and closes it when the test ends.
 func listen(t testing.TB) net.Listener {
@@ -37,7 +53,7 @@ func dial(t testing.TB, addr string) *Client {
 
 func TestDoAgainstRealServer(t *testing.T) {
 	ln := listen(t)
-	go server.New(store.New()).Serve(ln)
+	serve(t, ln)
 	c := dial(t, ln.Addr().String())
 
 	steps := []struct{ send, want string }{
@@ -116,7 +132,7 @@ func TestDoGivesUpWhenServerIsGone(t *testing.T) {
 
 func TestDoRejectsMultipleLines(t *testing.T) {
 	ln := listen(t)
-	go server.New(store.New()).Serve(ln)
+	serve(t, ln)
 	c := dial(t, ln.Addr().String())
 
 	if _, err := c.Do("SET a 1\nDEL a"); err == nil {
