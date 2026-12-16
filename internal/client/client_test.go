@@ -9,22 +9,17 @@ import (
 	"time"
 
 	"github.com/AndonyVel/fault-tolerant-db/internal/server"
-	"github.com/AndonyVel/fault-tolerant-db/internal/store"
-	"github.com/AndonyVel/fault-tolerant-db/internal/wal"
 )
 
-// serve runs a real server on ln with its write-ahead log in a temporary directory.
+// serve runs a real server on ln with its data in a temporary directory.
 func serve(t testing.TB, ln net.Listener) {
 	t.Helper()
-	st := store.New()
-	w, err := wal.Open(t.TempDir(), 0, func(record string) error {
-		return server.ApplyRecord(st, record)
-	})
+	srv, err := server.Open(t.TempDir(), server.DefaultSnapshotEvery)
 	if err != nil {
-		t.Fatalf("open write-ahead log: %v", err)
+		t.Fatalf("open server: %v", err)
 	}
-	t.Cleanup(func() { w.Close() })
-	go server.New(st, w).Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	go srv.Serve(ln)
 }
 
 // listen opens a listener on a free local port and closes it when the test ends.

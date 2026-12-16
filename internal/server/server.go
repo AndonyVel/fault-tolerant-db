@@ -16,39 +16,24 @@ import (
 )
 
 // Server accepts TCP connections and serves GET, SET and DEL commands against a Store.
-// Every SET and DEL is saved to a write-ahead log before it is applied.
+// Every SET and DEL is saved to a write-ahead log before it is applied, and the
+// log is compacted into a snapshot every few thousand writes.
 type Server struct {
-	store *store.Store
-	wal   *wal.Log
+	dir           string
+	store         *store.Store
+	wal           *wal.Log
+	snapshotEvery int
 
 	// writeMu is held while a write is logged and applied, so writes reach the
 	// log and the store in the same order and replaying the log rebuilds exactly
-	// the data clients saw.
-	writeMu sync.Mutex
-}
+	// the data clients saw. It also guards the fields below.
+	writeMu       sync.Mutex
+	sinceSnapshot int  // writes logged since the last snapshot started
+	snapshotting  bool // a snapshot is being saved in the background
+	closed        bool
 
-// New returns a Server that keeps data in s and saves every write to w.
-// s should already hold the data replayed from w.
-func New(s *store.Store, w *wal.Log) *Server {
-	return &Server{store: s, wal: w}
-}
-
-// ApplyRecord applies one write-ahead log record, a SET or DEL command line, to s.
-// The server uses it both for live writes and to rebuild the store on startup,
-// so both paths always interpret a record the same way.
-func ApplyRecord(s *store.Store, record string) error {
-	cmd, err := parseCommand(record)
-	if err != nil {
-		return err
-	}
-	switch cmd.name {
-	case "SET":
-		s.Set(cmd.key, cmd.value)
-		return nil
-	case "DEL":
-		return s.Delete(cmd.key)
-	}
-	return fmt.Errorf("%s is not a write command", cmd.name)
+	// background tracks the goroutine saving a snapshot, so Close can wait for it.
+	background sync.WaitGroup
 }
 
 // Bounds for the pause after a failed Accept. The pause doubles after each
@@ -114,27 +99,4 @@ func (s *Server) execute(line string) string {
 		return s.write(cmd, strings.TrimSpace(line))
 	}
 	return "ERR unknown command"
-}
-
-// write saves a SET or DEL to the write-ahead log, then applies it to the store.
-// The client only hears OK once the record is safely on disk.
-func (s *Server) write(cmd command, record string) string {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-
-	// Deleting a missing key changes nothing, so there is nothing to log.
-	if cmd.name == "DEL" {
-		if _, err := s.store.Get(cmd.key); errors.Is(err, store.ErrNotFound) {
-			return "NOT_FOUND"
-		}
-	}
-
-	if err := s.wal.Append(record); err != nil {
-		log.Printf("write not saved: %v", err)
-		return "ERR write could not be saved"
-	}
-	if err := ApplyRecord(s.store, record); err != nil {
-		return "ERR " + err.Error()
-	}
-	return "OK"
 }

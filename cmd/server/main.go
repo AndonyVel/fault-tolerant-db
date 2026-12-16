@@ -8,30 +8,23 @@ import (
 	"os"
 
 	"github.com/AndonyVel/fault-tolerant-db/internal/server"
-	"github.com/AndonyVel/fault-tolerant-db/internal/store"
-	"github.com/AndonyVel/fault-tolerant-db/internal/wal"
 )
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:7379", "address to listen on")
-	dataDir := flag.String("data", "data", "directory for the write-ahead log")
+	dataDir := flag.String("data", "data", "directory for snapshots and the write-ahead log")
+	snapshotEvery := flag.Int("snapshot-every", server.DefaultSnapshotEvery, "number of writes between snapshots")
 	flag.Parse()
 
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
 		log.Fatalf("create data directory: %v", err)
 	}
-
-	st := store.New()
-	replayed := 0
-	w, err := wal.Open(*dataDir, 0, func(record string) error {
-		replayed++
-		return server.ApplyRecord(st, record)
-	})
+	srv, err := server.Open(*dataDir, *snapshotEvery)
 	if err != nil {
-		log.Fatalf("replay write-ahead log: %v", err)
+		log.Fatalf("load data from %s: %v", *dataDir, err)
 	}
-	defer w.Close()
-	log.Printf("replayed %d records from %s", replayed, *dataDir)
+	defer srv.Close()
+	log.Printf("loaded %d keys from %s", srv.Keys(), *dataDir)
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -39,5 +32,5 @@ func main() {
 	}
 	log.Printf("listening on %s", ln.Addr())
 
-	server.New(st, w).Serve(ln)
+	srv.Serve(ln)
 }
