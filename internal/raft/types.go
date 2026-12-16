@@ -9,6 +9,8 @@
 // once per term and any two majorities overlap, a term has at most one leader.
 package raft
 
+import "time"
+
 // Role is the part a node currently plays in the cluster.
 type Role int
 
@@ -73,3 +75,11 @@ type Status struct {
 	Term     uint64
 	LeaderID string // empty if this node does not know a leader for Term
 }
+
+// Default timings, from the Raft paper: a heartbeat every 50 ms and elections
+// after 150-300 ms of silence, so a new leader takes over in about a third of
+// a second.
+const (
+	DefaultHeartbeat       = 50 * time.Millisecond
+	DefaultElectionTimeout = 150 * time.Millisecond
+)
