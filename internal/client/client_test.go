@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"net"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,7 +17,7 @@ import (
 func serve(t testing.TB, ln net.Listener) {
 	t.Helper()
 	st := store.New()
-	w, err := wal.Open(filepath.Join(t.TempDir(), "wal.log"), func(record string) error {
+	w, err := wal.Open(t.TempDir(), 0, func(record string) error {
 		return server.ApplyRecord(st, record)
 	})
 	if err != nil {

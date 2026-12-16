@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -18,7 +17,7 @@ import (
 func openData(t *testing.T, dir string) (*store.Store, *wal.Log) {
 	t.Helper()
 	st := store.New()
-	w, err := wal.Open(filepath.Join(dir, "wal.log"), func(record string) error {
+	w, err := wal.Open(dir, 0, func(record string) error {
 		return ApplyRecord(st, record)
 	})
 	if err != nil {

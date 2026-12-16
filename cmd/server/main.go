@@ -6,7 +6,6 @@ import (
 	"log"
 	"net"
 	"os"
-	"path/filepath"
 
 	"github.com/AndonyVel/fault-tolerant-db/internal/server"
 	"github.com/AndonyVel/fault-tolerant-db/internal/store"
@@ -23,9 +22,8 @@ func main() {
 	}
 
 	st := store.New()
-	walPath := filepath.Join(*dataDir, "wal.log")
 	replayed := 0
-	w, err := wal.Open(walPath, func(record string) error {
+	w, err := wal.Open(*dataDir, 0, func(record string) error {
 		replayed++
 		return server.ApplyRecord(st, record)
 	})
@@ -33,7 +31,7 @@ func main() {
 		log.Fatalf("replay write-ahead log: %v", err)
 	}
 	defer w.Close()
-	log.Printf("replayed %d records from %s", replayed, walPath)
+	log.Printf("replayed %d records from %s", replayed, *dataDir)
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
