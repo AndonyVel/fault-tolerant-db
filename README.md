@@ -4,84 +4,94 @@
 [![Go Version](https://img.shields.io/github/go-mod/go-version/AndonyVel/fault-tolerant-db)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A distributed key-value store written from scratch in Go and replicated across nodes with the Raft consensus algorithm, so it keeps serving reads and writes when a server dies.
+A Redis-style key-value database written from scratch in Go. Clients connect over TCP to store, read and delete values by key, and a single server handles hundreds of thousands of requests per second from many clients at once.
 
 ```
-> SET cart:user42 "shoes"
+$ go run ./cmd/client
+connected to 127.0.0.1:7379 (Ctrl+D, or Ctrl+Z then Enter on Windows, to quit)
+> SET cart:user42 "running shoes"
 OK
 > GET cart:user42
-VALUE shoes
+VALUE running shoes
 > DEL cart:user42
 OK
+> GET cart:user42
+NOT_FOUND
 ```
 
 ## Features
 
-- **TCP server** with `GET`, `SET` and `DEL` over a simple line-based text protocol
-- **Concurrent clients:** each connection is served by its own goroutine, all sharing one thread-safe store
-- **Interactive client** that reconnects with exponential backoff if the connection drops
-- **Standard library only:** no third-party dependencies
-- **CI** runs `gofmt`, `go vet` and the full test suite with Go's race detector on every push
+- **TCP server** speaking a simple line-based protocol with `GET`, `SET` and `DEL`
+- **Many clients at once:** each connection is handled concurrently, and all clients share one thread-safe store
+- **Interactive client** that reconnects automatically with exponential backoff if the connection drops
+- **Resilient under load:** temporary failures accepting new connections (such as running out of file descriptors) are retried instead of crashing the server
+- **No third-party dependencies:** built entirely on the Go standard library
+- **Tested in CI** on every push, including Go's race detector to catch unsafe concurrent memory access
+
+## Tech stack
+
+| Area | Choice |
+|---|---|
+| Language | Go 1.27 |
+| Networking | Raw TCP sockets (`net` package) with a custom text protocol |
+| Concurrency | Goroutines (one per connection) and `sync.Mutex` |
+| Testing | `go test`: unit, integration and benchmark tests, plus the race detector |
+| CI | GitHub Actions: `gofmt`, `go vet`, `go test -race` |
+| Dependencies | None (standard library only) |
 
 ## Quick start
 
-Requires Go 1.27 or later.
+Requires [Go 1.27+](https://go.dev/dl/).
 
 ```sh
 git clone https://github.com/AndonyVel/fault-tolerant-db.git
 cd fault-tolerant-db
 
-# Terminal 1: start the server (listens on 127.0.0.1:7379)
+# Terminal 1: start the server on 127.0.0.1:7379
 go run ./cmd/server
 
-# Terminal 2: start the client and type commands
+# Terminal 2: connect and type commands
 go run ./cmd/client
 ```
 
-Both programs accept `-addr host:port` to use a different address. Quit the client with Ctrl+D (Ctrl+Z then Enter on Windows).
+Both programs accept `-addr host:port` to use another address. Quit the client with Ctrl+D (Ctrl+Z then Enter on Windows).
 
-Run the tests:
+## Commands
 
-```sh
-go test ./...
-```
+| Command | Reply | Description |
+|---|---|---|
+| `SET <key> <value>` | `OK` | Store a value, replacing any existing one |
+| `GET <key>` | `VALUE <value>` or `NOT_FOUND` | Read a value |
+| `DEL <key>` | `OK` or `NOT_FOUND` | Delete a key |
+
+- Command names are case-insensitive.
+- A `SET` value is everything after the key, so it may contain spaces. One pair of surrounding double quotes is removed, so `SET k ""` stores an empty string.
+- Malformed or unknown commands get `ERR <message>`, and the connection stays open.
+
+Because the protocol is plain text, any TCP tool works too, for example `nc 127.0.0.1 7379`.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    C1[Client] -- "SET key value" --> S
-    C2[Client] -- "GET key" --> S
-    subgraph Node
-        S[TCP server<br/>goroutine per connection] --> P[Command parser]
-        P --> M[(In-memory store<br/>map + mutex)]
+    C1[Client] -- "SET key value" --> L
+    C2[Client] -- "GET key" --> L
+    C3[Client] --> L
+    subgraph Server process
+        L[TCP listener] --> H1[Connection<br/>goroutine]
+        L --> H2[Connection<br/>goroutine]
+        L --> H3[Connection<br/>goroutine]
+        H1 & H2 & H3 --> P[Command parser]
+        P --> S[(Store<br/>map + mutex)]
     end
 ```
 
-The server reads one command per line and writes exactly one reply line back. All connections share a single store protected by a mutex.
+1. The listener accepts each new TCP connection and hands it to its own goroutine.
+2. The goroutine reads one command per line, parses it, and runs it against the shared store.
+3. The store guards its map with a mutex, so concurrent commands never corrupt it.
+4. The server writes exactly one reply line per command, so clients always know where a reply ends.
 
-## Protocol
-
-| Command | Reply |
-|---|---|
-| `SET <key> <value>` | `OK` |
-| `GET <key>` | `VALUE <value>` or `NOT_FOUND` |
-| `DEL <key>` | `OK` or `NOT_FOUND` |
-
-Command names are case-insensitive. A `SET` value is the rest of the line, so it may contain spaces, and one pair of surrounding double quotes is removed. Malformed or unknown commands get `ERR <message>`.
-
-## Roadmap
-
-The project is built in stages, each one working and tested before the next begins.
-
-1. **Single-node store:** TCP server with `GET`/`SET`/`DEL` on an in-memory map, safe for many concurrent clients. *(done)*
-2. **Persistence:** a write-ahead log so data survives crashes, plus snapshots to keep the log bounded.
-3. **Leader election:** nodes elect a leader and replace it when it fails.
-4. **Log replication:** writes go through the leader and are committed once a majority stores them.
-5. **Chaos testing:** simulated crashes, network partitions and slow nodes to verify consistency.
-6. **Benchmarks and demo:** throughput and p99 latency measurements, and a shopping-cart demo that survives leader failure.
-
-## Project layout
+The code is split into small packages under `internal/` so each layer can be tested on its own:
 
 ```
 cmd/server/        server entry point
@@ -90,6 +100,57 @@ internal/store/    thread-safe in-memory key-value map
 internal/server/   TCP server and command parser
 internal/client/   client library with automatic reconnect
 ```
+
+## Design choices
+
+- **Go.** Built for network servers: goroutines make thousands of concurrent connections cheap, and the standard library covers TCP, encoding and testing. etcd and CockroachDB, two widely used Raft-based databases, are also written in Go.
+- **Line-based text protocol.** One request line, one reply line. It's easy to debug by hand and simple to parse. The trade-off is that values can't contain newlines or arbitrary binary data, which Redis's binary-safe RESP protocol handles at the cost of more parsing code.
+- **One goroutine per connection.** The idiomatic Go server model: each handler reads like a simple sequential conversation, and the Go runtime multiplexes thousands of them across CPU cores.
+- **A single mutex around the map.** Each operation holds the lock for nanoseconds, so a plain mutex is simpler than read/write locks or a sharded map and, per the benchmarks below, not the bottleneck.
+- **Client retries are at-least-once.** If a connection breaks mid-request, the client reconnects and resends, because it can't know whether the server ran the command. That's safe for `SET` and `GET`, but a resent `DEL` can report `NOT_FOUND` for a delete that actually succeeded.
+
+## Performance
+
+Measured with Go's built-in benchmarks. Numbers are the median of three 3-second runs.
+
+**In-memory store:** 22 goroutines issuing 80% reads and 20% writes over 1,000 keys.
+
+| Operation | Latency | Throughput |
+|---|---|---|
+| Store `Get`/`Set` | 67 ns | ~15 million ops/s |
+
+**End-to-end over TCP:** real clients sending commands over loopback (80% `GET`, 20% `SET`). Each client waits for every reply before sending its next command.
+
+| Concurrent clients | Throughput | p50 latency | p99 latency |
+|---|---|---|---|
+| 1 | 175,000 ops/s | 5.1 µs | 13 µs |
+| 16 | 143,000 ops/s | 29 µs | 1.7 ms |
+| 64 | 473,000 ops/s | 76 µs | 1.7 ms |
+
+**What the numbers show:**
+- A request over TCP costs about 100 times more than the store operation itself, so the network round trip, not the lock, dominates.
+- Median latency stays in microseconds as clients increase, but p99 rises to about 1.7 ms once many clients compete for CPU time.
+- These figures are for a single in-memory node with no disk writes.
+
+**Machine:** Intel Core Ultra 7 155H (16 cores, 22 threads), 16 GB RAM, Ubuntu 26.04 on WSL2 (Windows 11), Go 1.27.5. Client and server run on the same machine over loopback.
+
+Reproduce:
+
+```sh
+go test -run '^$' -bench . -benchtime 3s -count 3 ./internal/store ./internal/client
+```
+
+## Testing
+
+```sh
+go test ./...          # all tests
+go test -race ./...    # with the race detector (as CI runs them)
+```
+
+- **Store:** set, get and delete behaviour, plus 100 goroutines using the store at the same time.
+- **Parser:** valid and malformed commands, quoting and whitespace.
+- **Server:** real TCP connections on a random free port, including two clients sharing data and recovery from failed accepts.
+- **Client:** a fake server that drops the connection mid-request, to verify reconnecting, resending and giving up after the retry limit.
 
 ## License
 
