@@ -11,11 +11,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AndonyVel/fault-tolerant-db/internal/raft"
 	"github.com/AndonyVel/fault-tolerant-db/internal/store"
 	"github.com/AndonyVel/fault-tolerant-db/internal/wal"
 )
 
-// Server accepts TCP connections and serves GET, SET and DEL commands against a Store.
+// Server accepts TCP connections and serves GET, SET, DEL and STATUS commands against a Store.
 // Every SET and DEL is saved to a write-ahead log before it is applied, and the
 // log is compacted into a snapshot every few thousand writes.
 type Server struct {
@@ -34,6 +35,15 @@ type Server struct {
 
 	// background tracks the goroutine saving a snapshot, so Close can wait for it.
 	background sync.WaitGroup
+
+	// node is this server's place in a Raft cluster, or nil when it runs alone.
+	node *raft.Node
+}
+
+// JoinCluster makes the server answer STATUS from node and accept writes only
+// while node is the cluster's leader. Call it before Serve.
+func (s *Server) JoinCluster(node *raft.Node) {
+	s.node = node
 }
 
 // Bounds for the pause after a failed Accept. The pause doubles after each
@@ -96,7 +106,42 @@ func (s *Server) execute(line string) string {
 		}
 		return "VALUE " + value
 	case "SET", "DEL":
+		if reply, ok := s.checkLeader(); !ok {
+			return reply
+		}
 		return s.write(cmd, strings.TrimSpace(line))
+	case "STATUS":
+		return s.status()
 	}
 	return "ERR unknown command"
+}
+
+// checkLeader reports whether this server may accept a write. If not, it
+// returns the error reply naming the leader, when one is known.
+func (s *Server) checkLeader() (string, bool) {
+	if s.node == nil {
+		return "", true
+	}
+	st := s.node.Status()
+	if st.Role == raft.Leader {
+		return "", true
+	}
+	if st.LeaderID == "" {
+		return "ERR not leader; no leader elected yet", false
+	}
+	return "ERR not leader; leader is " + st.LeaderID, false
+}
+
+// status describes this server's place in the cluster, such as
+// "STATUS id=node1 role=leader term=3 leader=node1".
+func (s *Server) status() string {
+	if s.node == nil {
+		return "ERR not part of a cluster"
+	}
+	st := s.node.Status()
+	leader := st.LeaderID
+	if leader == "" {
+		leader = "none"
+	}
+	return fmt.Sprintf("STATUS id=%s role=%s term=%d leader=%s", st.ID, st.Role, st.Term, leader)
 }

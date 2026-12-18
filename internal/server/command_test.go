@@ -15,6 +15,7 @@ func TestParseCommandValid(t *testing.T) {
 		{"SET note hello world", command{name: "SET", key: "note", value: "hello world"}},
 		{`SET empty ""`, command{name: "SET", key: "empty", value: ""}},
 		{"  GET k  \r", command{name: "GET", key: "k"}},
+		{"status", command{name: "STATUS"}},
 	}
 	for _, tt := range tests {
 		got, err := parseCommand(tt.line)
@@ -38,6 +39,7 @@ func TestParseCommandInvalid(t *testing.T) {
 		"SET",
 		"SET key",
 		"FLY away",
+		"STATUS extra",
 	}
 	for _, line := range lines {
 		if _, err := parseCommand(line); err == nil {

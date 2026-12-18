@@ -36,6 +36,10 @@ func parseCommand(line string) (command, error) {
 		if key == "" || !hasValue {
 			return command{}, errors.New("usage: SET <key> <value>")
 		}
+	case "STATUS":
+		if key != "" {
+			return command{}, errors.New("usage: STATUS")
+		}
 	default:
 		return command{}, fmt.Errorf("unknown command %q", name)
 	}
